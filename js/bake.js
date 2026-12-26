@@ -1,0 +1,24 @@
+/* Reads the models made in Blender (js/baked.js). Paint colours are applied here, soft shading is already baked in. */
+const Bake = {
+  c: {},
+  /* Soft shading of the monuments, worked out once with ray casting (4 bits a corner). Skipped when the shape has changed since. */
+  shade(k, g, n) { const o = typeof SHADE === 'undefined' ? null : SHADE[k]; if (!o || o[0] !== n) return; const s = atob(o[1]), c = g.attributes.color.array; for (let i = 0; i < n; i++) { const a = (s.charCodeAt(i >> 1) >> (i & 1 ? 4 : 0) & 15) / 15, f = Math.min(.985, .36 + .7 * a); c[i * 4] *= f + .02 * (1 - a); c[i * 4 + 1] *= f; c[i * 4 + 2] *= f - .03 * (1 - a); } },
+  raw(name) {
+    if (this.c[name]) return this.c[name]; const o = BAKED[name], s = atob(o.b), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); const n = o.n, q = new Uint16Array(b.buffer, 0, n * 3), p = new Float32Array(n * 3); for (let i = 0; i < n * 3; i++) p[i] = o.lo[i % 3] + q[i] / 65535 * (o.hi[i % 3] - o.lo[i % 3]);
+    let k = n * 6; const nn = new Int8Array(b.buffer, k, n * 3), nr = new Int8Array(n * 4); for (let i = 0; i < n; i++) { nr[i * 4] = nn[i * 3]; nr[i * 4 + 1] = nn[i * 3 + 1]; nr[i * 4 + 2] = nn[i * 3 + 2]; } k += n * 3; const col = b.slice(k, k + n * 4); k += n * 4; const sf = b.slice(k, k + n * 4); k += n * 4; let limb = null; if (o.l) { limb = b.slice(k, k + n * 4); k += n * 4; } const ib = b.slice(k).buffer, ix = o.w === 2 ? new Uint16Array(ib, 0, o.m) : new Uint32Array(ib, 0, o.m); o.b = ''; return this.c[name] = { p, nr, col, sf, ix, n, limb };
+  },
+  geo(name, body = '#ffffff', top = '#ffffff') {
+    const r = this.raw(name), g = new T.BufferGeometry(), c = r.col.slice(), P = [null, rgb(body), rgb(top)]; if (!r.limb) for (let i = 0; i < r.n; i++) { const s = P[c[i * 4 + 3]]; if (s) for (let j = 0; j < 3; j++) c[i * 4 + j] = c[i * 4 + j] * s[j] / 255; c[i * 4 + 3] = 255; }
+    g.setAttribute('position', new T.BufferAttribute(r.p.slice(), 3)); g.setAttribute('normal', new T.BufferAttribute(r.nr.slice(), 4, true)); g.setAttribute('color', new T.BufferAttribute(c, 4, true)); g.setAttribute('surf', new T.BufferAttribute(r.sf.slice(), 4, true)); g.setAttribute('uv', new T.BufferAttribute(new Float32Array(r.n * 2), 2)); if (r.limb) g.setAttribute('limb', new T.BufferAttribute(r.limb, 4)); g.setIndex(new T.BufferAttribute(r.ix, 1)); g.computeBoundingSphere(); return g;
+  }
+};
+/* A person. Without a pose it can walk (the crowd shader moves the limbs). With a pose the joints are bent once here. */
+function human(o) {
+  const g = Bake.geo('p_' + o.type + (LOD < .6 ? '_lo' : '')), P = g.attributes.position, A = g.attributes.normal.array, C = g.attributes.color.array, L = g.attributes.limb.array, sm = (a, b, x) => smooth((x - a) / (b - a)); if (!o.pose && !o.still && !o.mono && !o.shirt) return g;
+  const q = o.pose || Pose.stand, v = new T.Vector3(), X = (py, a, n) => { const y = n ? v.y : v.y - py, z = v.z; v.y = y * Math.cos(a) - z * Math.sin(a) + (n ? 0 : py); v.z = y * Math.sin(a) + z * Math.cos(a); }, Z = (px, py, a, n) => { const x = n ? v.x : v.x - px, y = n ? v.y : v.y - py; v.x = x * Math.cos(a) - y * Math.sin(a) + (n ? 0 : px); v.y = x * Math.sin(a) + y * Math.cos(a) + (n ? 0 : py); }, sh = o.shirt && rgb(o.shirt), mono = o.mono && rgb(o.mono), sit = Math.max(q.lh || 0, q.rh || 0) > .8;
+  for (let i = 0; i < P.count; i++) {
+    let l = L[i * 4], w = L[i * 4 + 2] / 255, tint = L[i * 4 + 1]; const y0 = P.getY(i), x0 = P.getX(i); let wk = 0, wh = 1; if (l === 9) { if (sit) { l = x0 < 0 ? 1 : 2; wh = sm(.97, .80, y0); wk = sm(.56, .38, y0); l += 2; } else l = 0; } else if (l === 1 || l === 2) wh = w; else if (l === 3 || l === 4) wk = w;
+    [0, 1].forEach(m => { if (m) v.set(A[i * 4] / 127, A[i * 4 + 1] / 127, A[i * 4 + 2] / 127); else v.fromBufferAttribute(P, i); const s = l % 2 ? 'l' : 'r', sg = l % 2 ? -1 : 1; if (l === 3 || l === 4) X(.47, (q[s + 'k'] || 0) * wk, m); if (l >= 1 && l <= 4) X(.87, -(q[s + 'h'] || 0) * wh, m); if (l === 7 || l === 8) X(1.1, -(q[s + 'e'] || 0) * w, m); if (l >= 5 && l <= 8) { const k = l < 7 ? w : 1; X(1.39, -(q[s + 's'] || 0) * k, m); Z(sg * .185, 1.39, sg * (q[s + 'o'] || 0) * k, m); } if (q.lean && !(l >= 1 && l <= 4)) X(.87, q.lean, m); if (m) { A[i * 4] = v.x * 127; A[i * 4 + 1] = v.y * 127; A[i * 4 + 2] = v.z * 127; } else P.setXYZ(i, v.x, v.y, v.z); });
+    if (mono) { const a = Math.min(1, Math.max(C[i * 4], C[i * 4 + 1], C[i * 4 + 2]) / 150 * .35 + .65); for (let j = 0; j < 3; j++) C[i * 4 + j] = mono[j] * a; } else if (sh && tint) for (let j = 0; j < 3; j++) C[i * 4 + j] = C[i * 4 + j] * sh[j] / 255;
+  } if (mono && o.sf) { const S0 = g.attributes.surf.array; for (let i = 0; i < P.count; i++) for (let j = 0; j < 4; j++) S0[i * 4 + j] = o.sf[j] * 255; } g.computeBoundingSphere(); return g;
+}
